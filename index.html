@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Donut Dash: The Delivery Pursuit</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; touch-action: none; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; background: #333; }
+        canvas { box-shadow: 0 0 20px rgba(0,0,0,0.5); background-color: #87CEEB; max-width: 100%; max-height: 100%; object-fit: contain; }
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0, 0, 0, 0.7); color: white; text-align: center; z-index: 10; display: none; }
+        .active { display: flex !important; }
+        .hud { position: absolute; top: 20px; left: 0; width: 100%; padding: 0 40px; display: flex; justify-content: space-between; pointer-events: none; z-index: 5; font-size: 1.5rem; font-weight: bold; color: white; text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; }
+        .btn { background: #ff0055; color: white; padding: 15px 30px; font-size: 1.5rem; border: none; border-radius: 10px; cursor: pointer; text-transform: uppercase; font-weight: bold; box-shadow: 0 5px 0 #990033; transition: all 0.1s; pointer-events: auto; }
+        .btn:active { transform: translateY(5px); box-shadow: 0 0 0 #990033; }
+        .title { font-size: 4rem; color: #ff0055; text-shadow: 4px 4px 0 white, 0 0 20px rgba(255,0,85,0.8); margin-bottom: 20px; transform: rotate(-2deg); }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="1000" height="500"></canvas>
+    
+    <div class="hud" id="hud" style="display: none;">
+        <div id="lives-display">Lives: 💖💖💖</div>
+        <div id="level-display">Level: 1 / 5</div>
+        <div id="score-display">Donuts: 0 / 10</div>
+    </div>
+
+    <!-- Main Menu -->
+    <div id="menu-screen" class="overlay active">
+        <h1 class="title">DONUT DASH</h1>
+        <p class="text-xl mb-8 max-w-lg">Your delivery box was stolen! Chase the thief across 5 city blocks to get the donuts back before the big meeting downtown.</p>
+        <p class="text-yellow-300 mb-8 font-bold">Press SPACE or TAP to Jump. Avoid barriers and holes!</p>
+        <button class="btn" onclick="startGame()">Start Game</button>
+    </div>
+
+    <!-- Level Transition -->
+    <div id="transition-screen" class="overlay">
+        <h2 id="transition-title" class="text-5xl font-bold text-yellow-400 mb-4">Level Complete!</h2>
+        <p id="transition-stats" class="text-2xl mb-8">Donuts retrieved: 10</p>
+        <p class="text-xl animate-pulse">Get ready for the next block...</p>
+    </div>
+
+    <!-- Game Over -->
+    <div id="game-over-screen" class="overlay">
+        <h2 class="text-6xl font-bold text-red-500 mb-4">GAME OVER</h2>
+        <p class="text-2xl mb-8">You lost all your lives!</p>
+        <button class="btn" onclick="resetToMenu()">Main Menu</button>
+    </div>
+
+    <!-- Win Screen -->
+    <div id="win-screen" class="overlay">
+        <h2 class="text-6xl font-bold text-green-400 mb-4">DELIVERY SUCCESS!</h2>
+        <p class="text-2xl mb-4">You made it to the business building!</p>
+        <div class="bg-gray-800 p-6 rounded-lg mb-8 inline-block text-left">
+            <p class="text-xl mb-2">Total Donuts: <span id="win-donuts" class="text-pink-400 font-bold">0</span></p>
+            <p class="text-xl mb-2">Lives Remaining: <span id="win-lives" class="text-red-400 font-bold">0</span> (Multiplier)</p>
+            <hr class="my-4 border-gray-600">
+            <p class="text-3xl">Final Score: <span id="win-score" class="text-yellow-400 font-bold">0</span></p>
+        </div>
+        <br>
+        <button class="btn" onclick="resetToMenu()">Play Again</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // UI Elements
+    const hud = document.getElementById('hud');
+    const menuScreen = document.getElementById('menu-screen');
+    const transitionScreen = document.getElementById('transition-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const winScreen = document.getElementById('win-screen');
+
+    // Game Constants
+    const FLOOR_Y = 400;
+    const GRAVITY = 0.6;
+    const JUMP_STRENGTH = -13;
+    const PLAYER_X = 150;
+    const THIEF_X = 800; // Screen X of thief
+
+    // Game State
+    let state = 'MENU'; // MENU, PLAYING, DEAD, TRANSITION, GAME_OVER, WIN
+    let lives = 3;
+    let totalDonuts = 0;
+    let levelDonuts = 0;
+    let currentLevel = 1;
+    let cameraX = 0;
+    let baseSpeed = 6;
+    let speed = 6;
+    let frameCount = 0;
+
+    // Entities & World
+    let player = { y: FLOOR_Y, dy: 0, width: 40, height: 60, falling: false, dead: false, rotation: 0 };
+    let thief = { y: FLOOR_Y, width: 45, height: 65, boxOffset: 0 };
+    let items = [];
+    let particles = [];
+    let backgroundBuildings = [];
+    let levelLength = 0;
+
+    // Inputs
+    let jumpPressed = false;
+
+    // Resize canvas responsively but keep aspect ratio logic
+    function resize() {
+        const container = document.getElementById('game-container');
+        const ratio = 1000 / 500;
+        let w = container.clientWidth;
+        let h = container.clientHeight;
+        if (w / h > ratio) {
+            w = h * ratio;
+        } else {
+            h = w / ratio;
+        }
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Input Handling
+    function handleJump(e) {
+        if (e.type === 'keydown' && e.code !== 'Space' && e.code !== 'ArrowUp') return;
+        if (e.type === 'keydown') e.preventDefault();
+        
+        if (state === 'MENU') {
+            startGame();
+        } else if (state === 'PLAYING') {
+            if (player.y === FLOOR_Y && !player.falling && !player.dead) {
+                player.dy = JUMP_STRENGTH;
+                spawnParticles(PLAYER_X + player.width/2, FLOOR_Y, '#ddd', 5);
+            }
+        } else if (state === 'GAME_OVER' || state === 'WIN') {
+            resetToMenu();
+        }
+    }
+
+    window.addEventListener('keydown', handleJump);
+    window.addEventListener('touchstart', handleJump, {passive: false});
+    window.addEventListener('mousedown', handleJump);
+
+    function startGame() {
+        lives = 3;
+        totalDonuts = 0;
+        currentLevel = 1;
+        menuScreen.classList.remove('active');
+        gameOverScreen.classList.remove('active');
+        winScreen.classList.remove('active');
+        hud.style.display = 'flex';
+        startLevel(currentLevel);
+    }
+
+    function startLevel(levelNum) {
+        state = 'PLAYING';
+        levelDonuts = 0;
+        cameraX = 0;
+        frameCount = 0;
+        speed = baseSpeed + (levelNum * 0.8); // Increases difficulty
+        
+        player = { y: FLOOR_Y, dy: 0, width: 40, height: 60, falling: false, dead: false, rotation: 0 };
+        
+        generateLevel(levelNum);
+        updateHUD();
+    }
+
+    function generateLevel(levelNum) {
+        items = [];
+        backgroundBuildings = [];
+        let numDonuts = 10;
+        let segmentSize = 800; 
+        levelLength = (numDonuts + 1) * segmentSize;
+
+        // Generate parallax buildings
+        for (let i = 0; i < levelLength / 200; i++) {
+            backgroundBuildings.push({
+                x: i * (100 + Math.random() * 200),
+                width: 100 + Math.random() * 150,
+                height: 150 + Math.random() * 250,
+                color: `hsl(210, 20%, ${20 + Math.random() * 20}%)`
+            });
+        }
+
+        for (let i = 0; i < numDonuts; i++) {
+            let startX = 1200 + i * segmentSize;
+
+            // Target position for Donut
+            let donutY = FLOOR_Y - 20;
+            if (Math.random() > 0.6) donutY -= 90; // Sometimes in air requiring jump
+
+            items.push({
+                type: 'donut',
+                worldX: startX,
+                targetY: donutY,
+                y: FLOOR_Y - 40, // Drops from thief height
+                width: 30, height: 30,
+                collected: false,
+                dropped: false, // Wait until thief passes to show
+                vy: 0
+            });
+
+            // Hazards (Obstacle or Hole)
+            // Ensure first segment is safe, then 75% chance of hazard
+            if (i > 0 && Math.random() > 0.25) {
+                let isHole = Math.random() > 0.4;
+                let hazardX = startX + 350; // Place well after donut
+                
+                if (isHole) {
+                    items.push({ type: 'hole', worldX: hazardX, width: 140, height: 100 });
+                } else {
+                    items.push({ type: 'barrier', worldX: hazardX, width: 40, height: 50, y: FLOOR_Y - 50 });
+                }
+            }
+        }
+
+        // End of level marker
+        let endX = 1200 + numDonuts * segmentSize;
+        if (levelNum === 5) {
+            items.push({ type: 'building', worldX: endX, width: 400, height: 400, y: FLOOR_Y - 400 });
+        } else {
+            items.push({ type: 'block_end', worldX: endX, width: 20, height: 300, y: FLOOR_Y - 300 });
+        }
+    }
+
+    function spawnParticles(x, y, color, count) {
+        for (let i = 0; i < count; i++) {
+            particles.push({
+                x: x, y: y,
+                vx: (Math.random() - 0.5) * 4,
+                vy: (Math.random() - 1) * 4,
+                life: 1,
+                color: color
+            });
+        }
+    }
+
+    function die(reason) {
+        if (player.dead) return;
+        player.dead = true;
+        player.dy = -10; // pop up effect
+        lives--;
+        updateHUD();
+        
+        spawnParticles(PLAYER_X + player.width/2, player.y, '#ff0000', 20);
+
+        setTimeout(() => {
+            if (lives > 0) {
+                startLevel(currentLevel);
+            } else {
+                state = 'GAME_OVER';
+                hud.style.display = 'none';
+                gameOverScreen.classList.add('active');
+            }
+        }, 1500);
+    }
+
+    function completeLevel() {
+        state = 'TRANSITION';
+        totalDonuts += levelDonuts;
+        
+        if (currentLevel === 5) {
+            setTimeout(() => {
+                state = 'WIN';
+                hud.style.display = 'none';
+                document.getElementById('win-donuts').innerText = totalDonuts;
+                document.getElementById('win-lives').innerText = lives;
+                document.getElementById('win-score').innerText = totalDonuts * lives;
+                winScreen.classList.add('active');
+            }, 1000);
+        } else {
+            document.getElementById('transition-title').innerText = `Block ${currentLevel} Cleared!`;
+            document.getElementById('transition-stats').innerText = `Donuts Retrieved: ${levelDonuts} / 10`;
+            transitionScreen.classList.add('active');
+            
+            setTimeout(() => {
+                transitionScreen.classList.remove('active');
+                currentLevel++;
+                startLevel(currentLevel);
+            }, 2500);
+        }
+    }
+
+    function resetToMenu() {
+        state = 'MENU';
+        menuScreen.classList.add('active');
+        gameOverScreen.classList.remove('active');
+        winScreen.classList.remove('active');
+        hud.style.display = 'none';
+    }
+
+    function updateHUD() {
+        let hearts = '';
+        for(let i=0; i<3; i++) hearts += (i < lives) ? '💖' : '🖤';
+        document.getElementById('lives-display').innerText = `Lives: ${hearts}`;
+        document.getElementById('level-display').innerText = `Level: ${currentLevel} / 5`;
+        document.getElementById('score-display').innerText = `Donuts: ${levelDonuts} / 10`;
+    }
+
+    // --- DRAWING FUNCTIONS ---
+
+    function drawPlayer() {
+        ctx.save();
+        ctx.translate(PLAYER_X + player.width/2, player.y + player.height);
+        
+        if (player.dead) {
+            ctx.rotate(player.rotation);
+            player.rotation += 0.2;
+        }
+
+        // Legs (animate if running)
+        let swing = 0;
+        if (!player.falling && !player.dead && player.y === FLOOR_Y) {
+            swing = Math.sin(frameCount * 0.4) * 15;
+        } else if (player.y < FLOOR_Y) {
+            swing = -20; // Jump pose
+        }
+
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        
+        // Left leg
+        ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(-10 + swing, 0); ctx.stroke();
+        // Right leg
+        ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(10 - swing, 0); ctx.stroke();
+
+        // Body
+        ctx.fillStyle = '#0066cc';
+        ctx.fillRect(-15, -50, 30, 30);
+
+        // Head
+        ctx.fillStyle = '#ffccaa';
+        ctx.beginPath(); ctx.arc(0, -60, 12, 0, Math.PI*2); ctx.fill();
+        
+        // Cap
+        ctx.fillStyle = '#ff0000';
+        ctx.beginPath(); ctx.arc(0, -62, 12, Math.PI, Math.PI*2); ctx.fill();
+        ctx.fillRect(0, -62, 18, 4);
+
+        // Arms holding nothing (since box is stolen)
+        ctx.strokeStyle = '#ffccaa';
+        ctx.beginPath(); ctx.moveTo(-10, -45); ctx.lineTo(15, -40); ctx.stroke();
+
+        ctx.restore();
+    }
+
+    function drawThief() {
+        // Thief bobs up and down slightly
+        let bob = Math.sin(frameCount * 0.3) * 5;
+        let swing = Math.sin(frameCount * 0.5) * 18;
+
+        ctx.save();
+        ctx.translate(THIEF_X + thief.width/2, thief.y + thief.height + bob);
+
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        
+        // Legs
+        ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(-10 + swing, 0); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(10 - swing, 0); ctx.stroke();
+
+        // Body (Black/Dark Gray)
+        ctx.fillStyle = '#222';
+        ctx.fillRect(-15, -50, 30, 30);
+
+        // Head (Masked)
+        ctx.fillStyle = '#ffccaa';
+        ctx.beginPath(); ctx.arc(0, -60, 12, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#111'; // Eye mask
+        ctx.fillRect(-10, -65, 20, 8);
+
+        // Box full of donuts
+        ctx.fillStyle = '#d4a373';
+        ctx.fillRect(-30, -45, 25, 20);
+        // Pink donut peeking out
+        ctx.fillStyle = '#ff69b4';
+        ctx.beginPath(); ctx.arc(-17, -45, 6, 0, Math.PI*2); ctx.fill();
+
+        ctx.restore();
+    }
+
+    function drawBackground() {
+        // Sky gradient
+        let gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, '#87CEEB');
+        gradient.addColorStop(1, '#e0f6ff');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Sun
+        ctx.fillStyle = '#FFD700';
+        ctx.beginPath(); ctx.arc(850, 100, 40, 0, Math.PI*2); ctx.fill();
+
+        // Clouds (Simple static)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.beginPath(); ctx.arc(200 - (cameraX*0.05)%1200, 100, 30, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(230 - (cameraX*0.05)%1200, 100, 40, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(260 - (cameraX*0.05)%1200, 100, 30, 0, Math.PI*2); ctx.fill();
+
+        // Parallax Buildings
+        backgroundBuildings.forEach(b => {
+            let screenX = b.x - (cameraX * 0.2); // Slow scroll
+            if (screenX + b.width > 0 && screenX < canvas.width) {
+                ctx.fillStyle = b.color;
+                ctx.fillRect(screenX, FLOOR_Y - b.height, b.width, b.height);
+                
+                // Windows
+                ctx.fillStyle = '#ffff99';
+                for(let wy = FLOOR_Y - b.height + 20; wy < FLOOR_Y - 20; wy+=30) {
+                    for(let wx = screenX + 15; wx < screenX + b.width - 20; wx+=25) {
+                        if (Math.random() > 0.05) { // 95% chance window is on
+                            ctx.fillRect(wx, wy, 10, 15);
+                        }
+                    }
+                }
+            }
+        });
+
+        // Road
+        ctx.fillStyle = '#555';
+        ctx.fillRect(0, FLOOR_Y, canvas.width, canvas.height - FLOOR_Y);
+        ctx.fillStyle = '#333';
+        ctx.fillRect(0, FLOOR_Y, canvas.width, 10); // Sidewalk edge
+        
+        // Road dashes
+        ctx.fillStyle = '#fff';
+        let dashOffset = -(cameraX % 100);
+        for (let i = 0; i < canvas.width + 100; i += 100) {
+            ctx.fillRect(i + dashOffset, FLOOR_Y + 40, 60, 10);
+        }
+    }
+
+    function drawDonut(x, y) {
+        ctx.save();
+        ctx.translate(x + 15, y + 15);
+        ctx.rotate(frameCount * 0.05);
+        
+        // Dough
+        ctx.fillStyle = '#d2b48c';
+        ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI*2); ctx.fill();
+        // Icing
+        ctx.fillStyle = '#ff69b4';
+        ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI*2); ctx.fill();
+        // Hole
+        ctx.fillStyle = '#87CEEB'; // Match background/fake transparency
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI*2); ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        
+        // Sprinkles
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(-6, -6, 4, 2);
+        ctx.fillStyle = '#0ff';
+        ctx.fillRect(4, -4, 2, 4);
+        ctx.fillStyle = '#ff0';
+        ctx.fillRect(-2, 5, 4, 2);
+
+        ctx.restore();
+    }
+
+    function update() {
+        if (state !== 'PLAYING' && state !== 'DEAD') return;
+        frameCount++;
+
+        if (!player.dead) {
+            cameraX += speed;
+        }
+
+        // Player Physics
+        player.dy += GRAVITY;
+        player.y += player.dy;
+
+        // Floor collision & Hole logic
+        let overHole = false;
+        items.forEach(item => {
+            if (item.type === 'hole') {
+                let screenX = item.worldX - cameraX;
+                // Strict hole collision: player center must be over the hole gap
+                let playerCenter = PLAYER_X + player.width/2;
+                if (playerCenter > screenX + 10 && playerCenter < screenX + item.width - 10) {
+                    overHole = true;
+                }
+            }
+        });
+
+        if (!overHole && player.y >= FLOOR_Y && !player.dead) {
+            player.y = FLOOR_Y;
+            player.dy = 0;
+            player.falling = false;
+        } else if (overHole && player.y >= FLOOR_Y && !player.dead) {
+            player.falling = true;
+        }
+
+        // Death by falling off screen
+        if (player.y > canvas.height + 100 && !player.dead) {
+            die('hole');
+        }
+
+        // Items Logic
+        items.forEach(item => {
+            let screenX = item.worldX - cameraX;
+
+            if (item.type === 'donut' && !item.collected) {
+                // Drop donut from thief logic
+                if (!item.dropped && screenX < THIEF_X) {
+                    item.dropped = true;
+                    item.y = FLOOR_Y - 40; // Starts at thief's box
+                    item.vy = -5; // Small upward toss
+                }
+
+                if (item.dropped) {
+                    // Physics for falling donut
+                    if (item.y < item.targetY) {
+                        item.vy += 0.4; // Gravity for donut
+                        item.y += item.vy;
+                    } else {
+                        item.y = item.targetY;
+                    }
+
+                    // Collision with player
+                    if (!player.dead && screenX < PLAYER_X + player.width && screenX + item.width > PLAYER_X &&
+                        player.y > item.y - player.height && player.y - player.height < item.y + item.height) {
+                        item.collected = true;
+                        levelDonuts++;
+                        updateHUD();
+                        spawnParticles(screenX + 15, item.y + 15, '#ff69b4', 10);
+                    }
+                }
+            }
+
+            if (item.type === 'barrier' && !player.dead) {
+                // Collision Box
+                if (screenX < PLAYER_X + player.width - 5 && screenX + item.width > PLAYER_X + 5 &&
+                    player.y > item.y - player.height + 5) {
+                    die('barrier');
+                }
+            }
+
+            if ((item.type === 'building' || item.type === 'block_end') && !player.dead) {
+                if (screenX < PLAYER_X) {
+                    completeLevel();
+                }
+            }
+        });
+
+        // Update particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.2; // Gravity
+            p.life -= 0.02;
+            if (p.life <= 0) particles.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        drawBackground();
+
+        // Draw Items
+        items.forEach(item => {
+            let screenX = item.worldX - cameraX;
+            if (screenX > canvas.width + 200 || screenX < -500) return; // Optimization
+
+            if (item.type === 'hole') {
+                ctx.fillStyle = '#222';
+                ctx.fillRect(screenX, FLOOR_Y, item.width, canvas.height - FLOOR_Y);
+                // Edge gradients
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.fillRect(screenX, FLOOR_Y, 10, canvas.height);
+                ctx.fillRect(screenX + item.width - 10, FLOOR_Y, 10, canvas.height);
+            } 
+            else if (item.type === 'barrier') {
+                ctx.fillStyle = '#ff6600'; // Traffic cone/barrier color
+                ctx.fillRect(screenX, item.y, item.width, item.height);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(screenX, item.y + 10, item.width, 10);
+                ctx.fillRect(screenX, item.y + 30, item.width, 10);
+            }
+            else if (item.type === 'donut' && item.dropped && !item.collected) {
+                drawDonut(screenX, item.y);
+            }
+            else if (item.type === 'block_end') {
+                ctx.fillStyle = '#fff'; // Checkered finish line
+                for(let i=0; i<item.height; i+=20) {
+                    ctx.fillStyle = (i/20)%2===0 ? '#fff' : '#000';
+                    ctx.fillRect(screenX, item.y + i, item.width, 20);
+                }
+            }
+            else if (item.type === 'building') {
+                ctx.fillStyle = '#4a5568';
+                ctx.fillRect(screenX, item.y, item.width, item.height);
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = 'bold 30px sans-serif';
+                ctx.fillText("MEETING", screenX + 50, item.y + 50);
+                
+                // Big doors
+                ctx.fillStyle = '#2d3748';
+                ctx.fillRect(screenX + 150, FLOOR_Y - 100, 100, 100);
+            }
+        });
+
+        // Draw Particles
+        particles.forEach(p => {
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = Math.max(0, p.life);
+            ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fill();
+        });
+        ctx.globalAlpha = 1.0;
+
+        // Draw Characters
+        if (state === 'PLAYING' || state === 'DEAD' || state === 'TRANSITION') {
+            drawPlayer();
+            // Draw thief running ahead
+            if (!player.dead) {
+                drawThief();
+            }
+        }
+    }
+
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // Start Engine
+    gameLoop();
+
+</script>
+</body>
+</html>
